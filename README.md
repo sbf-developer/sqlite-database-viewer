@@ -2,6 +2,8 @@
 
 A Windows desktop app for browsing SQLite databases. It reads the database in read-only mode and displays the actual values and schema.
 
+![Database Viewer showing the people table in the Movies database](docs/database-viewer.png)
+
 ## Open the app
 
 Use Python 3.11 or newer with Tkinter and SQLite 3.37 or newer. Python for Windows includes these components with the default installation.

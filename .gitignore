@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+/Open Database Viewer.lnk
+*.db
+*.db3
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm

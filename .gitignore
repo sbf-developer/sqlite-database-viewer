@@ -1,4 +1,6 @@
 __pycache__/
+/.build/
+/dist/
 *.py[cod]
 /Open Database Viewer.lnk
 *.db

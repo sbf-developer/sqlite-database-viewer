@@ -1,5 +1,6 @@
 """Windows desktop viewer for SQLite database files."""
 
+import ctypes
 import sqlite3
 import sys
 import tkinter as tk
@@ -17,6 +18,7 @@ MUTED = "#536381"
 ACCENT = "#254ec5"
 LINE = "#dce3f0"
 FONT = ("Segoe UI", 10)
+ASSETS = Path(__file__).resolve().with_name("assets")
 
 
 class Grid(ttk.Frame):
@@ -62,6 +64,11 @@ class Viewer:
         self.busy = False
 
         root.title("Database Viewer")
+        self.logo = tk.PhotoImage(file=ASSETS / "database-viewer.png")
+        if sys.platform == "win32":
+            root.iconbitmap(default=str(ASSETS / "database-viewer.ico"))
+        else:
+            root.iconphoto(True, self.logo)
         root.geometry("1110x720")
         root.minsize(780, 560)
         root.configure(background=BACKGROUND)
@@ -98,6 +105,7 @@ class Viewer:
     def build(self):
         toolbar = ttk.Frame(self.root, padding=(21, 14))
         toolbar.pack(fill="x")
+        ttk.Label(toolbar, image=self.logo).pack(side="left", padx=(0, 10))
         ttk.Label(toolbar, text="Database Viewer", style="Title.TLabel").pack(side="left")
         self.open_button = ttk.Button(toolbar, text="Open SQLite file…", style="Open.TButton", command=self.open_dialog)
         self.open_button.pack(side="right")
@@ -383,6 +391,8 @@ class Viewer:
 
 
 def main():
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SbfDeveloper.DatabaseViewer")
     root = tk.Tk()
     viewer = Viewer(root)
     if len(sys.argv) > 1:

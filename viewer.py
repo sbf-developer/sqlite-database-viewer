@@ -78,6 +78,7 @@ class Viewer:
         root.configure(background=BACKGROUND)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Control-o>", lambda _: self.open_dialog())
+        root.bind("<Control-f>", self.focus_search)
         self.style()
         self.build()
         self.update_controls()
@@ -169,13 +170,14 @@ class Viewer:
         ttk.Label(search, text="Find by", background=PAPER).pack(side="left")
         self.search_column = ttk.Combobox(search, width=14, state="readonly")
         self.search_column.pack(side="left", padx=(6, 8))
+        ttk.Label(search, text="Exact value", background=PAPER).pack(side="left", padx=(0, 6))
         self.search_text = tk.StringVar()
         self.search_entry = ttk.Entry(search, textvariable=self.search_text, width=8)
         self.search_entry.pack(side="left", fill="x", expand=True)
         self.search_entry.bind("<Return>", self.find_rows)
-        self.find_button = ttk.Button(search, text="Find", command=self.find_rows)
+        self.find_button = ttk.Button(search, text="Find", width=7, command=self.find_rows)
         self.find_button.pack(side="left", padx=(8, 6))
-        self.clear_button = ttk.Button(search, text="Clear", command=self.clear_search)
+        self.clear_button = ttk.Button(search, text="Clear", width=7, command=self.clear_search)
         self.clear_button.pack(side="left")
 
         self.page_status = tk.StringVar()
@@ -390,6 +392,13 @@ class Viewer:
         index = self.search_column.current()
         if index >= 0:
             self.load_page(0, self.page_size, RowFilter(self.search_columns[index], self.search_text.get()))
+
+    def focus_search(self, _event):
+        if self.info is not None and not self.busy:
+            self.tabs.select(0)
+            self.search_entry.focus_set()
+            self.search_entry.selection_range(0, "end")
+        return "break"
 
     def clear_search(self):
         if self.busy:

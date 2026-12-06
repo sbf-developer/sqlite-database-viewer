@@ -1,5 +1,6 @@
 """Read SQLite data and schema without changing the source database."""
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from time import monotonic
 
 PAGE_SIZE = 200
 MAX_PAGE_SIZE = 5_000
+NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -125,8 +127,20 @@ class SQLiteSource:
         where = ""
         parameters = (size + 1, index * size)
         if row_filter is not None:
-            where = f"WHERE entry.{quote_identifier(row_filter.column)} = ? "
+            column = next(column for column in info.columns if column.name == row_filter.column)
+            reference = f"entry.{quote_identifier(column.name)}"
+            where = f"WHERE {reference} = ? "
             parameters = (row_filter.value, *parameters)
+            declared_type = column.declared_type.upper()
+            has_no_affinity = not declared_type or (
+                "BLOB" in declared_type
+                and not any(part in declared_type for part in ("INT", "CHAR", "CLOB", "TEXT"))
+            )
+            numeric = row_filter.value.strip(" \t\n\r\f\v")
+            if has_no_affinity and NUMBER_TEXT.fullmatch(numeric):
+                # With no column affinity, SQLite does not compare the text parameter as a number.
+                where += f"OR (typeof({reference}) IN ('integer', 'real') AND {reference} = CAST(? AS NUMERIC)) "
+                parameters = (row_filter.value, numeric, size + 1, index * size)
 
         with self.connect() as db:
             cursor = db.execute(

@@ -13,7 +13,7 @@ Run the downloaded Windows executable. It includes Python and SQLite. If you wan
 Choose **Open SQLite file** and pick a database such as `movies.db`. Select a table or view on the left. To open a file from the command line, pass its path after `viewer.py`.
 
 - **Data** puts **Previous** and **Next page** above the grid. Use **Rows per page** to choose a preset or type a size from 1 to 5,000 and press Enter. The app remembers your choice.
-- **Find by** selects a column to search for an exact value. For example, choose `id` and enter `529960` in the Movies database's `people` table. **Clear** returns to the full table.
+- **Find by** selects a column to search for an exact value. For example, choose `id` and enter `529960` in the Movies database's `people` table. Press **Ctrl+F** to focus the value field. **Clear** returns to the full table.
 - Double-click a cell to see the complete value and its SQLite storage type. Press Enter on a selected row to see all its values.
 - **Structure** shows columns, declared types, primary keys, and foreign keys. Double-click a foreign key to open its referenced table.
 - **Definition** shows the SQL stored in SQLite for the selected table or view.

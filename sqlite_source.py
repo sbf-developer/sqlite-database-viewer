@@ -8,6 +8,7 @@ from time import monotonic
 
 
 PAGE_SIZE = 200
+MAX_PAGE_SIZE = 5_000
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,12 @@ class Page:
     columns: tuple[str, ...]
     rows: tuple[tuple, ...]
     has_next: bool
+
+
+@dataclass(frozen=True)
+class RowFilter:
+    column: str
+    value: str
 
 
 def quote_identifier(name):
@@ -102,7 +109,7 @@ class SQLiteSource:
             raise sqlite3.OperationalError("This object is no longer available. Reopen the database to refresh the list.")
         return TableInfo(columns, foreign_keys, record[0] or "")
 
-    def page(self, relation, info, index):
+    def page(self, relation, info, index, size=PAGE_SIZE, row_filter=None):
         names = {column.name.lower() for column in info.columns}
         primary_key = sorted((column for column in info.columns if column.primary_key), key=lambda column: column.primary_key)
         rowid = next((name for name in ("_rowid_", "rowid", "oid") if name not in names), None)
@@ -115,15 +122,21 @@ class SQLiteSource:
             visible_count = sum(column.hidden != 1 for column in info.columns)
             order_by = ", ".join(f"{position} COLLATE BINARY" for position in range(1, visible_count + 1))
 
+        where = ""
+        parameters = (size + 1, index * size)
+        if row_filter is not None:
+            where = f"WHERE entry.{quote_identifier(row_filter.column)} = ? "
+            parameters = (row_filter.value, *parameters)
+
         with self.connect() as db:
             cursor = db.execute(
                 f"SELECT * FROM main.{quote_identifier(relation.name)} AS entry "
-                f"ORDER BY {order_by} LIMIT ? OFFSET ?",
-                (PAGE_SIZE + 1, index * PAGE_SIZE),
+                f"{where}ORDER BY {order_by} LIMIT ? OFFSET ?",
+                parameters,
             )
             columns = tuple(item[0] for item in cursor.description)
             rows = cursor.fetchall()
-        return Page(columns, tuple(rows[:PAGE_SIZE]), len(rows) > PAGE_SIZE)
+        return Page(columns, tuple(rows[:size]), len(rows) > size)
 
 
 def text_for_screen(value):

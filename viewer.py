@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
-from sqlite_source import PAGE_SIZE, SQLiteSource, inspect_value, preview, text_for_screen
+from settings import load_page_size, save_page_size
+from sqlite_source import MAX_PAGE_SIZE, RowFilter, SQLiteSource, inspect_value, preview, text_for_screen
 
 
 BACKGROUND = "#f4f6fb"
@@ -60,6 +61,9 @@ class Viewer:
         self.info = None
         self.page = None
         self.page_index = 0
+        self.page_size = load_page_size()
+        self.row_filter = None
+        self.search_columns = ()
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.busy = False
 
@@ -93,6 +97,9 @@ class Viewer:
         style.configure("Open.TButton", background=ACCENT, foreground=PAPER, padding=(15, 8))
         style.map("Open.TButton", background=[("disabled", MUTED), ("active", "#183caa")],
                   foreground=[("disabled", PAPER), ("active", PAPER)])
+        style.configure("Next.TButton", background=ACCENT, foreground=PAPER, padding=(12, 6))
+        style.map("Next.TButton", background=[("disabled", "#e8edf8"), ("active", "#183caa")],
+                  foreground=[("disabled", MUTED), ("active", PAPER)])
         style.configure("TNotebook", borderwidth=0, tabmargins=(0, 0, 0, 6))
         style.configure("TNotebook.Tab", padding=(16, 8), background="#e8edf8")
         style.map("TNotebook.Tab", background=[("selected", PAPER)], foreground=[("selected", ACCENT)])
@@ -140,19 +147,45 @@ class Viewer:
         self.tabs.pack(fill="both", expand=True)
         data_tab = ttk.Frame(self.tabs, padding=8, style="Paper.TFrame")
         self.tabs.add(data_tab, text="Data")
+        controls = ttk.Frame(data_tab, padding=(0, 0, 0, 8), style="Paper.TFrame")
+        controls.pack(fill="x")
+        ttk.Label(controls, text="Rows per page", background=PAPER).pack(side="left")
+        self.size_text = tk.StringVar(value=str(self.page_size))
+        self.size_choice = ttk.Combobox(
+            controls, width=6, textvariable=self.size_text, values=(50, 100, 200, 500, 1000, 2000),
+        )
+        self.size_choice.pack(side="left", padx=(6, 12))
+        self.size_choice.bind("<<ComboboxSelected>>", self.on_page_size)
+        self.size_choice.bind("<Return>", self.on_page_size)
+        self.next_button = ttk.Button(
+            controls, text="Next page →", style="Next.TButton", command=lambda: self.turn_page(1),
+        )
+        self.next_button.pack(side="right", padx=(6, 0))
+        self.previous_button = ttk.Button(controls, text="← Previous", command=lambda: self.turn_page(-1))
+        self.previous_button.pack(side="right")
+
+        search = ttk.Frame(data_tab, padding=(0, 0, 0, 8), style="Paper.TFrame")
+        search.pack(fill="x")
+        ttk.Label(search, text="Find by", background=PAPER).pack(side="left")
+        self.search_column = ttk.Combobox(search, width=14, state="readonly")
+        self.search_column.pack(side="left", padx=(6, 8))
+        self.search_text = tk.StringVar()
+        self.search_entry = ttk.Entry(search, textvariable=self.search_text, width=8)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_entry.bind("<Return>", self.find_rows)
+        self.find_button = ttk.Button(search, text="Find", command=self.find_rows)
+        self.find_button.pack(side="left", padx=(8, 6))
+        self.clear_button = ttk.Button(search, text="Clear", command=self.clear_search)
+        self.clear_button.pack(side="left")
+
+        self.page_status = tk.StringVar()
+        ttk.Label(data_tab, textvariable=self.page_status, background=PAPER, foreground=MUTED).pack(
+            fill="x", pady=(0, 6),
+        )
         self.data = Grid(data_tab)
         self.data.pack(fill="both", expand=True)
         self.data.tree.bind("<Double-1>", self.inspect_cell)
         self.data.tree.bind("<Return>", self.inspect_row)
-
-        controls = ttk.Frame(data_tab, padding=(0, 8, 0, 0), style="Paper.TFrame")
-        controls.pack(fill="x")
-        self.page_status = tk.StringVar()
-        ttk.Label(controls, textvariable=self.page_status, background=PAPER, foreground=MUTED).pack(side="left")
-        self.next_button = ttk.Button(controls, text="Next", command=lambda: self.load_page(self.page_index + 1))
-        self.next_button.pack(side="right", padx=(6, 0))
-        self.previous_button = ttk.Button(controls, text="Previous", command=lambda: self.load_page(self.page_index - 1))
-        self.previous_button.pack(side="right")
 
         schema_tab = ttk.Frame(self.tabs, padding=8, style="Paper.TFrame")
         self.tabs.add(schema_tab, text="Structure")
@@ -201,6 +234,10 @@ class Viewer:
     def update_controls(self):
         self.open_button.configure(state="disabled" if self.busy else "normal")
         self.table_list.configure(state="disabled" if self.busy else "normal")
+        can_browse = not self.busy and self.info is not None
+        for control in (self.size_choice, self.search_entry, self.find_button, self.clear_button):
+            control.configure(state="normal" if can_browse else "disabled")
+        self.search_column.configure(state="readonly" if can_browse else "disabled")
         self.previous_button.configure(state="normal" if not self.busy and self.page_index > 0 else "disabled")
         self.next_button.configure(state="normal" if not self.busy and self.page and self.page.has_next else "disabled")
         self.read_status.set("Reading database…" if self.busy else "SQLite · read-only")
@@ -271,6 +308,11 @@ class Viewer:
     def clear_table(self):
         self.relation = self.info = self.page = None
         self.page_index = 0
+        self.row_filter = None
+        self.search_columns = ()
+        self.search_column.configure(values=())
+        self.search_column.set("")
+        self.search_text.set("")
         self.page_status.set("")
         self.data.show()
         self.columns.show()
@@ -298,6 +340,12 @@ class Viewer:
 
         def loaded(info):
             self.info = info
+            visible_columns = tuple(column for column in info.columns if column.hidden != 1)
+            self.search_columns = tuple(column.name for column in visible_columns)
+            self.search_column.configure(values=tuple(text_for_screen(name) for name in self.search_columns))
+            default_column = next((index for index, column in enumerate(visible_columns) if column.primary_key == 1), 0)
+            if self.search_columns:
+                self.search_column.current(default_column)
             self.columns.show(
                 ("Column", "Declared type", "Constraints", "Default"),
                 tuple(
@@ -317,26 +365,66 @@ class Viewer:
                       for key in info.foreign_keys),
             )
             self.write_text(self.definition, info.definition.encode("utf-8", "backslashreplace").decode("utf-8"))
-            self.load_page(0)
+            self.load_page(0, self.page_size, None)
 
         self.run(lambda: self.source.schema(relation), loaded)
 
-    def load_page(self, index):
-        if self.busy or self.info is None or index < 0:
+    def turn_page(self, direction):
+        if direction == 1 and (self.page is None or not self.page.has_next):
             return
-        if self.page and index > self.page_index and not self.page.has_next:
+        self.load_page(self.page_index + direction, self.page_size, self.row_filter)
+
+    def on_page_size(self, _event):
+        try:
+            size = int(self.size_text.get())
+        except ValueError:
+            size = 0
+        self.size_text.set(str(self.page_size))
+        if not 1 <= size <= MAX_PAGE_SIZE:
+            messagebox.showinfo("Rows per page", f"Enter a whole number from 1 to {MAX_PAGE_SIZE:,}.", parent=self.root)
+        elif size != self.page_size:
+            self.load_page(0, size, self.row_filter)
+        return "break"
+
+    def find_rows(self, _event=None):
+        index = self.search_column.current()
+        if index >= 0:
+            self.load_page(0, self.page_size, RowFilter(self.search_columns[index], self.search_text.get()))
+
+    def clear_search(self):
+        if self.busy:
+            return
+        self.search_text.set("")
+        if self.row_filter is not None:
+            self.load_page(0, self.page_size, None)
+
+    def load_page(self, index, size, row_filter):
+        if self.busy or self.info is None or index < 0:
             return
         relation, info = self.relation, self.info
 
         def loaded(page):
             self.page = page
             self.page_index = index
+            self.row_filter = row_filter
+            old_size = self.page_size
+            self.page_size = size
+            self.size_text.set(str(size))
             self.data.show(page.columns, tuple(tuple(preview(value) for value in row) for row in page.rows))
-            first = index * PAGE_SIZE + 1
-            self.page_status.set(f"Rows {first:,}–{first + len(page.rows) - 1:,}" if page.rows else "No rows on this page")
+            first = index * size + 1
+            kind = "Matches" if row_filter is not None else "Rows"
+            if page.rows:
+                self.page_status.set(f"Page {index + 1:,} · {kind} {first:,}–{first + len(page.rows) - 1:,}")
+            else:
+                self.page_status.set("No matching rows" if row_filter is not None else "No rows on this page")
             self.update_controls()
+            if size != old_size:
+                try:
+                    save_page_size(size)
+                except OSError:
+                    messagebox.showwarning("Page size not saved", "The page size changed for this session.", parent=self.root)
 
-        self.run(lambda: self.source.page(relation, info, index), loaded)
+        self.run(lambda: self.source.page(relation, info, index, size, row_filter), loaded)
 
     def follow_key(self, event):
         if self.busy or not self.info:
